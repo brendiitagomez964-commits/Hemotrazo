@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Hemotrazo</title><link rel="manifest" href="manifest.json"><link rel="icon" href="icon-192.png"><link rel="apple-touch-icon" href="icon-192.png"><meta name="theme-color" content="#0b6470">
+<meta name="claude:search" content="App de laboratorio para registrar extracciones y tubos, cargar y verificar resultados, ver el informe del paciente e imprimir etiquetas con código de barras.">
+<link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#f4f7f8;--card:#fff;--ink:#14272f;--line:#c9d6da;--acc:#0b6470;--on:#fff;--bad:#b3261e;box-sizing:border-box;padding:env(safe-area-inset-top,0px) 0 env(safe-area-inset-bottom,0px)}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#0f1b20;--card:#172830;--ink:#e6f0f2;--line:#34505a;--acc:#6fcbd4;--on:#08191d;--bad:#ff8a80;color-scheme:dark}}
+:root[data-theme=dark]{--bg:#0f1b20;--card:#172830;--ink:#e6f0f2;--line:#34505a;--acc:#6fcbd4;--on:#08191d;--bad:#ff8a80;color-scheme:dark}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 'Atkinson Hyperlegible',sans-serif}
+main{max-width:640px;margin:auto;padding:16px}h1{font-size:1.35rem}h2{font-size:1.05rem}
+nav{display:flex;gap:6px;margin-bottom:12px}nav button{flex:1}
+input,select,button{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:6px;padding:9px;width:100%}
+button{cursor:pointer}.pri,[aria-current=true]{background:var(--acc);color:var(--on);border-color:var(--acc);font-weight:700}
+label{display:block;font-size:.85rem;margin-top:8px}.g{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.it{background:var(--card);border:1px solid var(--line);border-left:10px solid var(--c,var(--line));border-radius:6px;padding:10px;margin:8px 0}
+.bad{color:var(--bad);font-weight:700}
+.etq{background:#fff;color:#000;border:1px solid #000;border-radius:4px;padding:8px;margin:8px 0;max-width:320px;break-inside:avoid}.etq svg{display:block;max-width:100%}
+@media print{nav,label,select,#msg{display:none}}
+</style>
+</head>
+<body>
+<main>
+<h1><img src="icon-192.png" alt="" width="36" height="36" style="vertical-align:middle;border-radius:8px"> Hemotrazo</h1><p class="bad">Prototipo: usar solo datos ficticios.</p>
+<nav><button data-v="ex">Extracción</button><button data-v="re">Resultados</button><button data-v="in">Informe</button><button data-v="et">Etiquetas</button></nav>
+<p id="msg" role="status">Conectando…</p>
+
+<section id="ex">
+<div class="g">
+<label>DNI o código<input id="dni"></label>
+<label>Paciente<input id="pac"></label>
+<label>Fecha de nacimiento<input id="nac" type="date"></label>
+<label>Sexo<select id="sexo"><option>F<option>M<option>X</select></label>
+<label>Extractor<input id="extr"></label>
+<label>Procedencia<select id="proc"><option>Ambulatorio<option>Guardia<option>Internación</select></label>
+<label>Horas de ayuno<input id="ayuno" type="number" min="0"></label>
+</div>
+<label>Medicación relevante<input id="med"></label>
+<h2>Tubos</h2><div id="tubos"></div>
+<button id="add">Agregar tubo</button>
+<p><button class="pri" id="save">Guardar extracción</button></p>
+</section>
+
+<section id="re" hidden>
+<label>Extracción<select class="sel"></select></label>
+<div class="g">
+<label>Tubo<select id="rt"></select></label><label>Análisis<input id="an"></label>
+<label>Resultado<input id="val"></label><label>Unidad<input id="uni"></label>
+</div>
+<label>Valor de referencia<input id="ref"></label>
+<p><button id="addr">Cargar resultado</button></p>
+<label>Nombre de quien verifica<input id="quien"></label>
+<div id="lista"></div>
+</section>
+
+<section id="in" hidden><label>Extracción<select class="sel"></select></label><div id="inf"></div></section>
+<section id="et" hidden><label>Extracción<select class="sel"></select></label><div id="etq"></div></section>
+</main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jsbarcode/3.11.6/JsBarcode.all.min.js"></script>
+<script>
+const $=s=>document.querySelector(s), esc=s=>String(s??'').replace(/[&<>"]/g,c=>'&#'+c.charCodeAt(0)+';');
+const TIPOS={'EDTA (lila)':['#7b4fb5','Hematología'],'Citrato (celeste)':['#58b7e8','Coagulación'],'Suero (roja/amarilla)':['#d9a400','Química'],'Heparina (verde)':['#2e9e5b','Química'],'Fluoruro (gris)':['#8a9296','Química']};
+const opts=a=>a.map(x=>'<option>'+esc(x)).join('');
+let db=null,data={},cur='';
+const rech=t=>t&&(t.acc==='Rechazada'||t.acc==='Nueva extracción');
+
+function tubo(){
+ const d=document.createElement('div');d.className='it';
+ d.innerHTML='<div class="g"><label>Tipo<select class="tipo">'+opts(Object.keys(TIPOS))+'</select></label><label>Destino<select class="dest">'+opts(['Hematología','Química','Coagulación','Serología','Derivación'])+'</select></label><label>Etiqueta correcta<select class="eti">'+opts(['Sí','No'])+'</select></label><label>Volumen adecuado<select class="vol">'+opts(['Sí','No'])+'</select></label><label>Incidencia<select class="mot">'+opts(['Ninguna','Hemólisis','Coagulada','Volumen insuficiente','Error de identificación','Tubo incorrecto','Sin ayuno'])+'</select></label><label>Acción<select class="acc">'+opts(['Sin acción','Nueva extracción','Se procesa con observación','Rechazada'])+'</select></label><label>Hora de centrifugación<input class="hora" type="time"></label></div><button class="del">Quitar tubo</button>';
+ const t=d.querySelector('.tipo'),upd=()=>{d.style.setProperty('--c',TIPOS[t.value][0]);d.querySelector('.dest').value=TIPOS[t.value][1]};
+ t.onchange=upd;upd();d.querySelector('.del').onclick=()=>d.remove();$('#tubos').append(d);
+}
+
+async function put(id,o){
+ if(db){try{await db.doc('ext/'+id).set(o)}catch(e){$('#msg').textContent='No se pudo guardar. Revisá la conexión o tus permisos.';return false}}
+ data[id]=o;if(!db){try{localStorage.setItem('hemotrazo',JSON.stringify(data))}catch(e){$('#msg').textContent='No se pudo guardar en este dispositivo.';return false}}render();return true;
+}
+
+$('#save').onclick=async()=>{
+ const m=$('#msg'),btn=$('#save');
+ if(!$('#dni').value.trim()||!$('#pac').value.trim()||!$('#extr').value.trim())return m.textContent='Completá DNI, paciente y extractor.';
+ const tubos=[...document.querySelectorAll('#tubos .it')].map(d=>Object.fromEntries(['tipo','dest','eti','vol','mot','acc','hora'].map(k=>[k,d.querySelector('.'+k).value])));
+ if(!tubos.length)return m.textContent='Agregá al menos un tubo.';
+ for(const t of tubos){
+  if((t.eti==='No'||t.vol==='No')&&(t.mot==='Ninguna'))return m.textContent='Hay un tubo con problema de etiqueta o volumen: registrá la incidencia.';
+  if(t.mot!=='Ninguna'&&t.acc==='Sin acción')return m.textContent='Elegí la acción para cada incidencia.';
+  if(t.dest!=='Derivación'&&t.dest!==TIPOS[t.tipo][1]&&!(t.tipo.startsWith('Suero')&&t.dest==='Serología'))return m.textContent='Destino incorrecto para el tubo '+t.tipo+'.';
+ }
+ btn.disabled=true;
+ const h=new Date(),p=[h.getFullYear()%100,h.getMonth()+1,h.getDate()].map(x=>String(x).padStart(2,'0')).join('')+'-';
+ let n=Math.max(0,...Object.keys(data).filter(k=>k.startsWith(p)).map(k=>+k.slice(p.length))),id;
+ try{do{id=p+String(++n).padStart(4,'0')}while(data[id]||(db&&(await db.doc('ext/'+id).get()).exists))}catch(e){btn.disabled=false;return m.textContent='No se pudo generar el ID. Probá de nuevo.'}
+ const o={fecha:new Date().toISOString(),res:[],tubos};
+ for(const k of ['dni','pac','nac','sexo','extr','proc','ayuno','med'])o[k]=$('#'+k).value.trim();
+ if(await put(id,o)){m.textContent=id+' guardada.';cur=id;['dni','pac','nac','ayuno','med'].forEach(k=>$('#'+k).value='');$('#tubos').innerHTML='';tubo();render()}
+ btn.disabled=false;
+};
+
+$('#addr').onclick=async()=>{
+ const e=data[cur],an=$('#an').value.trim(),val=$('#val').value.trim();
+ if(!e||!an||!val)return $('#msg').textContent='Elegí la extracción y completá análisis y resultado.';
+ const r={t:+$('#rt').value,an,val,uni:$('#uni').value,ref:$('#ref').value,ver:''};
+ if(await put(cur,{...e,res:[...e.res,r]})){['an','val','uni','ref'].forEach(k=>$('#'+k).value='');$('#msg').textContent='Resultado cargado, falta verificar.'}
+};
+
+$('#lista').onclick=async ev=>{
+ const i=ev.target.dataset.i;if(i===undefined)return;
+ const q=$('#quien').value.trim();if(!q)return $('#msg').textContent='Escribí tu nombre antes de verificar.';
+ const e=data[cur];
+ if(await put(cur,{...e,res:e.res.map((r,n)=>n==i?{...r,ver:q}:r)}))$('#msg').textContent='Resultado verificado.';
+};
+
+function render(){
+ const ids=Object.keys(data).sort();if(!data[cur])cur=ids[0]||'';
+ document.querySelectorAll('.sel').forEach(s=>{s.innerHTML=opts(ids);s.value=cur});
+ const e=data[cur];
+ if(!e){$('#rt').innerHTML='';$('#lista').innerHTML=$('#inf').innerHTML=$('#etq').innerHTML='<p>Todavía no hay extracciones. Cargá la primera en Extracción.</p>';return}
+ const sel=$('#rt').value;
+ $('#rt').innerHTML=e.tubos.map((t,n)=>'<option value="'+n+'">'+esc(t.tipo)).join('');if(e.tubos[sel])$('#rt').value=sel;
+ const item=(r,extra)=>'<div class="it" style="--c:'+(TIPOS[e.tubos[r.t]?.tipo]?.[0]||'')+'"><b>'+esc(r.an)+': '+esc(r.val)+' '+esc(r.uni)+'</b><br>Referencia: '+esc(r.ref||'sin dato')+'<br>'+extra+'</div>';
+ $('#lista').innerHTML=e.res.map((r,i)=>item(r,rech(e.tubos[r.t])?'<span class="bad">Bloqueado: muestra rechazada</span>':r.ver?'Verificado por '+esc(r.ver):'<button class="pri" data-i="'+i+'">Verificar '+esc(r.an)+'</button>')).join('')||'<p>Sin resultados cargados.</p>';
+ const ok=e.res.filter(r=>r.ver&&!rech(e.tubos[r.t]));
+ $('#inf').innerHTML='<h2>Informe '+esc(cur)+'</h2><p><b>'+esc(e.pac)+'</b><br>DNI o código: '+esc(e.dni)+'<br>Nacimiento: '+esc(e.nac||'sin dato')+', sexo '+esc(e.sexo)+'<br>Extracción: '+esc(new Date(e.fecha).toLocaleString('es-AR'))+'</p>'+(ok.map(r=>item(r,'Verificado por '+esc(r.ver))).join('')||'<p>Sin resultados verificados.</p>')+e.tubos.filter(t=>t.mot!=='Ninguna').map(t=>'<p class="bad">'+esc(t.tipo)+': '+esc(t.mot)+' ('+esc(t.acc)+')</p>').join('')+(e.res.length>ok.length?'<p>Informe parcial: hay resultados pendientes o bloqueados.</p>':'');
+ $('#etq').innerHTML=e.tubos.map((t,n)=>{const c=cur+'-'+String(n+1).padStart(2,'0');return '<div class="etq"><b>'+esc(e.pac)+'</b><br>DNI o código: '+esc(e.dni)+'<br>'+esc(t.tipo)+', '+esc(new Date(e.fecha).toLocaleString('es-AR'))+'<svg data-c="'+esc(c)+'"></svg>'+(window.JsBarcode?'':esc(c))+'</div>'}).join('');
+ if(window.JsBarcode)document.querySelectorAll('#etq svg').forEach(s=>JsBarcode(s,s.dataset.c,{format:'CODE128',height:48,width:1.6,fontSize:14,margin:4}));
+}
+
+document.querySelectorAll('.sel').forEach(s=>s.onchange=()=>{cur=s.value;render()});
+const nav=document.querySelectorAll('nav button');
+nav.forEach(b=>b.onclick=()=>nav.forEach(x=>{x.setAttribute('aria-current',x===b);$('#'+x.dataset.v).hidden=x!==b}));
+nav[0].click();$('#add').onclick=tubo;tubo();render();
+(async()=>{
+ try{db=await window.claude?.use('db')}catch(e){}
+ if(!db){try{data=JSON.parse(localStorage.getItem('hemotrazo'))||{}}catch(e){}$('#msg').textContent='Los datos se guardan solo en este dispositivo.';return render()}
+ db.collection('ext').onSnapshot(s=>{data={};s.docs.forEach(d=>data[d.id]=d.data());$('#msg').textContent='';render()},()=>$('#msg').textContent='No se pudieron leer los datos. Recargá la página.');
+})();
+</script>
+<script>if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js')</script>
+</body>
+</html>
